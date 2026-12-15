@@ -20,6 +20,9 @@ const ANIMAL_CATEGORIES = [
   'animal_sanctuary',
 ];
 
+// Names that indicate boarding/grooming/vet businesses — not shelters or rescues
+const DROP_NAME_RE = /\b(boarding|kennel|grooming|groomers?|groomer|pet hotel|daycare|day care|veterinar|vet clinic|vet hospital|animal hospital|animal clinic|pet shop|pet store|pet supply|pet supplies|pet sitting|pet sitter|dog training|dog trainer|obedience|doggy daycare|doggy day care|cattery|aquarium|zoo|wildlife center|wildlife centre|wildlife rehab|wildlife rehabilitation|taxidermy|feed store|farm supply|tack shop)\b/i;
+
 function runQuery(db, sql) {
   return new Promise((resolve, reject) => {
     db.all(sql, (err, rows) => {
@@ -80,6 +83,7 @@ async function fetchOverture() {
 
   const shelters = rows
     .filter(r => r.state && r.lat && r.lng)
+    .filter(r => !DROP_NAME_RE.test(r.name || ''))
     .map(r => {
       // Normalize state: strip 'US-' prefix if present
       const state = (r.state || '').toUpperCase().replace(/^US-/, '');

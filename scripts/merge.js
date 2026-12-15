@@ -9,6 +9,8 @@ const US_STATES = new Set([
 
 const LEGAL_SUFFIXES = /\b(inc|incorporated|llc|ltd|limited|corp|corporation|nfp|npc|nonprofit|non-profit|dba|assoc|assn|association|trust|society)\b/gi;
 
+const DROP_NAME_RE = /\b(boarding|kennel|grooming|groomers?|groomer|pet hotel|daycare|day care|veterinar|vet clinic|vet hospital|animal hospital|animal clinic|pet shop|pet store|pet supply|pet supplies|pet sitting|pet sitter|dog training|dog trainer|obedience|doggy daycare|doggy day care|cattery|aquarium|zoo|wildlife center|wildlife centre|wildlife rehab|wildlife rehabilitation|taxidermy|feed store|farm supply|tack shop)\b/i;
+
 function slugName(s) {
   return (s || '')
     .toLowerCase()
@@ -81,6 +83,7 @@ function merge() {
   // 1. Overture as base — enrich with IRS (trust signal + address), OSM, RescueGroups
   const merged = overtureRecords
     .filter(r => US_STATES.has((r.state || '').toUpperCase()))
+    .filter(r => !DROP_NAME_RE.test(r.name || ''))
     .map(r => {
       const irsMatch = findMatch(irsBySlugZip, irsByName, irsByAddr, r);
       const osmMatch = findMatch(osmBySlugZip, osmByName, osmByAddr, r);
