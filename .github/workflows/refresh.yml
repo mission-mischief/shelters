@@ -1,0 +1,59 @@
+name: Refresh Shelters Data
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # Every Monday 6AM UTC
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      # Restore cached per-source files so geocoding only runs on new/changed records
+      - name: Restore geocode cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/irs-shelters.json
+            data/osm-shelters.json
+            data/overture-shelters.json
+            data/rescuegroups-shelters.json
+          key: shelters-cache-${{ runner.os }}
+          restore-keys: shelters-cache-
+
+      - name: Fetch from OpenStreetMap
+        run: node scripts/fetch-osm.js
+
+      - name: Fetch from IRS EO BMF
+        run: node scripts/fetch-irs.js
+
+      - name: Fetch from Overture Maps
+        run: node scripts/fetch-overture.js
+
+      - name: Fetch from Rescue Groups
+        if: ${{ secrets.RESCUEGROUPS_API_KEY != '' }}
+        env:
+          RESCUEGROUPS_API_KEY: ${{ secrets.RESCUEGROUPS_API_KEY }}
+        run: node scripts/fetch-rescuegroups.js
+
+      - name: Merge all sources
+        run: node scripts/merge.js
+
+      - name: Commit updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/shelters.json
+          git diff --staged --quiet || git commit -m "chore: refresh shelters data $(date -u +%Y-%m-%d)"
+          git push

@@ -1,0 +1,17 @@
+{
+  "name": "missionmischief-shelters",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "fetch:osm": "node scripts/fetch-osm.js",
+    "fetch:irs": "node scripts/fetch-irs.js",
+    "fetch:overture": "node scripts/fetch-overture.js",
+    "fetch:rg": "node scripts/fetch-rescuegroups.js",
+    "merge": "node scripts/merge.js",
+    "fetch": "npm run fetch:osm && npm run fetch:irs && npm run fetch:overture && npm run merge"
+  },
+  "dependencies": {
+    "node-fetch": "^3.3.2",
+    "duckdb": "^1.1.0"
+  }
+}
