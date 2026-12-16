@@ -1,85 +1,109 @@
-// Rescue Groups API — https://rescuegroups.org/services/
-// Requires API key stored as RESCUEGROUPS_API_KEY in GitHub Actions secrets
+// RescueGroups.org HTTP API v2
+// Docs: https://userguide.rescuegroups.org/display/APIDG/HTTP+API
+// Requires RESCUEGROUPS_API_KEY env var
 import fetch from 'node-fetch';
 import fs from 'fs';
 
 const API_KEY = process.env.RESCUEGROUPS_API_KEY;
-const BASE = 'https://api.rescuegroups.org/v5';
+const API_URL = 'https://api.rescuegroups.org/http/v2.json';
+const RESULT_LIMIT = 100;
 
-async function fetchAllOrgs() {
-  const orgs = [];
-  let page = 1;
-  let totalPages = 1;
+const FIELDS = [
+  'orgID', 'orgName', 'orgAddress', 'orgCity', 'orgState',
+  'orgPostalcode', 'orgCountry', 'orgPhone', 'orgWebsiteUrl', 'orgType'
+];
 
-  while (page <= totalPages) {
-    const res = await fetch(`${BASE}/public/orgs?limit=100&page=${page}`, {
-      headers: { 'Authorization': API_KEY, 'Content-Type': 'application/json' }
-    });
-    const data = await res.json();
-    totalPages = data.meta?.pages || 1;
-    orgs.push(...(data.data || []));
-    console.log(`Fetched page ${page}/${totalPages}`);
-    page++;
-    await new Promise(r => setTimeout(r, 200));
-  }
-  return orgs;
+if (!API_KEY) {
+  console.error('Missing RESCUEGROUPS_API_KEY env var');
+  process.exit(1);
 }
 
-async function geocodeAddress(address, city, state, zip) {
-  try {
-    const full = `${address}, ${city}, ${state} ${zip}`;
-    const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(full)}&benchmark=2020&format=json`;
-    const res = await fetch(url);
-    const data = await res.json();
-    const match = data.result?.addressMatches?.[0];
-    if (match) return { lat: parseFloat(match.coordinates.y), lng: parseFloat(match.coordinates.x) };
-  } catch (e) {}
-  return { lat: null, lng: null };
+async function searchOrgs(resultStart) {
+  const body = {
+    apikey: API_KEY,
+    objectType: 'orgs',
+    objectAction: 'publicSearch',
+    search: {
+      resultStart: String(resultStart),
+      resultLimit: String(RESULT_LIMIT),
+      resultSort: 'orgID',
+      resultOrder: 'asc',
+      filters: [{ fieldName: 'orgID', operation: 'greaterthan', criteria: '0' }],
+      filterProcessing: '1',
+      fields: FIELDS
+    }
+  };
+
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  return res.json();
 }
 
 async function fetchRescueGroups() {
-  const orgs = await fetchAllOrgs();
-  const shelters = [];
-
-  for (let i = 0; i < orgs.length; i++) {
-    const org = orgs[i];
-    const attrs = org.attributes || {};
-    const { lat, lng } = await geocodeAddress(
-      attrs.streetAddress || '',
-      attrs.city || '',
-      attrs.state || '',
-      attrs.postalcode || ''
-    );
-
-    const city = (attrs.city || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const state = (attrs.state || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    shelters.push({
-      id: `rg_${state}_${city}_${org.id}`,
-      name: attrs.name || 'Unknown Shelter',
-      type: 'shelter',
-      address: attrs.streetAddress || '',
-      city: attrs.city || '',
-      state: attrs.state || '',
-      zip: attrs.postalcode || '',
-      lat,
-      lng,
-      website: attrs.url || null,
-      phone: attrs.phone || null,
-      hasEvents: false,
-      sourceId: `rg:${org.id}`,
-      source: 'rescuegroups',
-      lastUpdated: new Date().toISOString().split('T')[0]
-    });
-
-    if (i % 100 === 0) console.log(`Geocoded ${i}/${orgs.length}`);
-    await new Promise(r => setTimeout(r, 200));
-  }
-
-  const withCoords = shelters.filter(s => s.lat && s.lng);
   fs.mkdirSync('data', { recursive: true });
-  fs.writeFileSync('data/rescuegroups-shelters.json', JSON.stringify(withCoords, null, 2));
-  console.log(`Written ${withCoords.length} shelters to data/rescuegroups-shelters.json`);
+
+  const shelters = [];
+  let resultStart = 0;
+  let totalCount = null;
+
+  console.log('Fetching orgs from RescueGroups...');
+
+  do {
+    const data = await searchOrgs(resultStart);
+
+      if (data.status === 'error') {
+      console.error('API error:', data.message);
+      process.exit(1);
+    }
+
+    // First response tells us total count
+    if (totalCount === null) {
+      totalCount = parseInt(data.foundRows || 0, 10);
+      console.log(`Total orgs: ${totalCount}`);
+    }
+
+    const records = Object.values(data.data || {});
+    if (records.length === 0) break;
+
+    for (const org of records) {
+      const state = (org.orgState || '').toUpperCase();
+      if (!state || org.orgCountry?.toLowerCase().includes('canada')) continue;
+
+      const city = (org.orgCity || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const stateSlug = state.toLowerCase();
+
+      shelters.push({
+        id: `rg_${stateSlug}_${city}_${org.orgID}`,
+        name: org.orgName || 'Unknown',
+        type: 'shelter',
+        address:  org.orgAddress   || '',
+        city:     org.orgCity      || '',
+        state,
+        zip:      org.orgPostalcode || '',
+        lat:      null,
+        lng:      null,
+        website:  org.orgWebsiteUrl || null,
+        phone:    org.orgPhone      || null,
+        hasEvents: false,
+        sourceId: `rg:${org.orgID}`,
+        source:   'rescuegroups',
+        lastUpdated: new Date().toISOString().split('T')[0]
+      });
+    }
+
+    console.log(`Fetched ${resultStart + records.length} / ${totalCount}`);
+    resultStart += records.length;
+
+    await new Promise(r => setTimeout(r, 250));
+  } while (resultStart < totalCount);
+
+  fs.writeFileSync('data/rescuegroups-shelters.json', JSON.stringify(shelters, null, 2));
+  console.log(`Written ${shelters.length} orgs to data/rescuegroups-shelters.json`);
 }
 
 fetchRescueGroups().catch(console.error);
